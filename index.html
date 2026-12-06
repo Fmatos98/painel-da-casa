@@ -32,7 +32,12 @@
   <!-- Janela usada por todos os formulários -->
   <dialog id="modal"><form id="modal-form"></form></dialog>
 
+  <!-- Mensagem rápida (ex.: "Código copiado!") -->
+  <div id="aviso" class="aviso" hidden></div>
+
   <!-- A ordem importa: cada arquivo usa coisas dos anteriores -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+  <script src="js/config.js"></script>
   <script src="js/util.js"></script>
   <script src="js/dados.js"></script>
   <script src="js/telas.js"></script>

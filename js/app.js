@@ -1,28 +1,138 @@
 // ============================================================
 // app.js — o "cérebro" da interface:
+//  - cuida do login e de qual casa abrir
 //  - guarda qual tela está aberta (UI)
 //  - desenha a tela (render)
-//  - responde aos cliques (Acoes)
-//  - abre os formulários
+//  - responde aos cliques (Acoes) e aos formulários
 // ============================================================
 
 // Estado da interface (o que está sendo visto agora, não são dados salvos)
 const UI = {
+  fase: 'carregando',   // carregando | login | casa | semConexao | app
   tela: 'inicio',
   mes: chaveMes(hoje()), // mês visto em Finanças
   semana: 0,             // 0 = esta semana, -1 = anterior, 1 = próxima
+  modoLogin: 'entrar',   // entrar | criar
+  redesenharDepois: false,
 };
 const TELAS = ['inicio', 'financas', 'metas', 'viagens', 'semana', 'ajustes'];
 
 function render() {
-  document.getElementById('conteudo').innerHTML = Telas[UI.tela]();
+  const conteudo = document.getElementById('conteudo');
+  document.body.classList.toggle('sem-menu', UI.fase !== 'app');
+  conteudo.innerHTML = UI.fase === 'app' ? Telas[UI.tela]() : Telas[UI.fase]();
   document.querySelectorAll('.menu button').forEach((b) => {
     b.classList.toggle('ativo', b.dataset.id === UI.tela);
   });
 }
 
-// ---------- Formulário genérico (uma janela que serve para tudo) ----------
+// Mensagem rápida que aparece embaixo e some sozinha
+let temporizadorAviso;
+function avisar(texto) {
+  const aviso = document.getElementById('aviso');
+  aviso.textContent = texto;
+  aviso.hidden = false;
+  clearTimeout(temporizadorAviso);
+  temporizadorAviso = setTimeout(() => { aviso.hidden = true; }, 5000);
+}
+
+// Traduz os erros mais comuns do Supabase
+function traduzirErro(erro) {
+  const msg = erro?.message || String(erro);
+  if (/Invalid login credentials/i.test(msg)) return 'E-mail ou senha incorretos.';
+  if (/Email not confirmed/i.test(msg)) return 'Você ainda não confirmou o e-mail. Procure a mensagem na caixa de entrada (e no spam).';
+  if (/already registered/i.test(msg)) return 'Esse e-mail já tem conta. Use "Já tenho conta" para entrar.';
+  if (/Signups not allowed|signup.*disabled/i.test(msg)) return 'Cadastro fechado. Fale com quem configurou o app.';
+  if (/Password should be/i.test(msg)) return 'Senha fraca demais. Use pelo menos 8 caracteres.';
+  if (/rate limit|too many/i.test(msg)) return 'Muitas tentativas seguidas. Espere alguns minutos e tente de novo.';
+  if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) return 'Sem conexão com a internet.';
+  return msg;
+}
+
+// ============================================================
+// Login e casa
+// ============================================================
+
+// Chamada sempre que o login muda (abrir o app, entrar, sair)
+async function iniciar(sessao) {
+  const usuario = sessao?.user || null;
+  if (UI.fase !== 'carregando' && usuario?.id === Dados.usuario?.id) return; // nada mudou
+  Dados.usuario = usuario;
+
+  if (!usuario) {
+    Dados.pararTempoReal();
+    UI.fase = 'login';
+    render();
+    return;
+  }
+
+  // Mostra na hora o que estava guardado no aparelho; depois atualiza pela nuvem
+  const temCopia = Dados.lerCache();
+  if (temCopia) {
+    UI.fase = 'app';
+    render();
+  }
+  try {
+    await Dados.buscarCasa();
+    if (!Dados.casa) {
+      UI.fase = 'casa';
+      render();
+      return;
+    }
+    await abrirCasa();
+  } catch (erro) {
+    console.error(erro);
+    if (temCopia) avisar('Sem conexão: mostrando os dados guardados neste aparelho.');
+    else {
+      UI.fase = 'semConexao';
+      render();
+    }
+  }
+}
+
+async function abrirCasa() {
+  await Dados.carregar();
+  Dados.ligarTempoReal();
+  UI.fase = 'app';
+  render();
+}
+
+// Formulários das telas de login/casa (os que têm data-form="...")
+const Formularios = {
+  async entrar({ email, senha }) {
+    await Dados.entrar(email.trim(), senha);
+    // quem continua daqui é o "onAuthStateChange", lá embaixo
+  },
+
+  async criarConta({ email, senha, senha2 }) {
+    if (senha.length < 8) throw new Error('A senha precisa ter pelo menos 8 caracteres.');
+    if (senha !== senha2) throw new Error('As duas senhas não são iguais.');
+    const { precisaConfirmar } = await Dados.criarConta(email.trim(), senha);
+    if (precisaConfirmar) {
+      return 'Conta criada! Enviamos um e-mail de confirmação: abra e toque no link. Depois é só entrar aqui.';
+    }
+    return '';
+  },
+
+  async criarCasa({ nome }) {
+    const levar = !!Dados.dadosAntigos()
+      && confirm('Encontrei dados salvos neste aparelho (da versão anterior do app). Quer levar esses dados para a casa na nuvem?');
+    await Dados.criarCasa(nome, levar);
+    await abrirCasa();
+    avisar('Casa criada! Convide a outra pessoa em Ajustes.');
+  },
+
+  async entrarNaCasa({ codigo }) {
+    await Dados.entrarNaCasa(codigo);
+    await abrirCasa();
+    avisar(`Você entrou em "${Dados.casa.nome}"!`);
+  },
+};
+
+// ============================================================
+// Janela de formulário (uma janela que serve para tudo)
 // campos: [{ nome, rotulo, tipo, valor, obrigatorio, dica, opcoes, min, max }]
+// ============================================================
 function abrirFormulario({ titulo, campos, aoSalvar, aoExcluir }) {
   const modal = document.getElementById('modal');
   const form = document.getElementById('modal-form');
@@ -84,7 +194,9 @@ function campoHTML(c) {
 }
 
 function opcoesCategorias() {
-  return Dados.estado.categorias.map((c) => ({ valor: c.id, texto: c.nome }));
+  return [...Dados.estado.categorias]
+    .sort((a, b) => a.nome.localeCompare(b.nome))
+    .map((c) => ({ valor: c.id, texto: c.nome }));
 }
 
 // ---------- Formulários de cada coisa ----------
@@ -105,7 +217,10 @@ function formLancamento(l) {
     aoExcluir: novo ? null : () => {
       // Se o gasto veio de "Marcar paga", a conta volta a ficar pendente
       const conta = l.contaId && Dados.buscar('contasFixas', l.contaId);
-      if (conta) conta.pagas = conta.pagas.filter((m) => m !== l.data.slice(0, 7));
+      if (conta) {
+        const mes = l.contaMes || l.data.slice(0, 7);
+        Dados.atualizar('contasFixas', conta.id, { pagas: conta.pagas.filter((m) => m !== mes) });
+      }
       Dados.remover('lancamentos', l.id);
     },
   });
@@ -113,15 +228,36 @@ function formLancamento(l) {
 
 function formConta(c) {
   const nova = !c.id;
+  const vencimento = nova
+    ? paraISO(hoje())
+    : `${c.desde}-${String(Math.min(c.dia, ultimoDiaDoMes(c.desde))).padStart(2, '0')}`;
+  const repeticoes = [
+    { valor: '0', texto: 'Todo mês (conta fixa)' },
+    { valor: '1', texto: 'Só uma vez' },
+    ...Array.from({ length: 47 }, (_, i) => ({ valor: String(i + 2), texto: `Parcelado em ${i + 2}x` })),
+  ];
+
   abrirFormulario({
-    titulo: nova ? 'Nova conta fixa' : 'Editar conta fixa',
+    titulo: nova ? 'Nova conta a pagar' : 'Editar conta',
     campos: [
       { nome: 'nome', rotulo: 'Nome', valor: c.nome, obrigatorio: true, dica: 'Aluguel' },
-      { nome: 'valor', rotulo: 'Valor por mês (R$)', tipo: 'dinheiro', valor: c.valor, obrigatorio: true },
-      { nome: 'dia', rotulo: 'Dia do vencimento', tipo: 'number', valor: c.dia, obrigatorio: true, min: 1, max: 31 },
-      { nome: 'categoria', rotulo: 'Categoria', tipo: 'select', valor: c.categoria, opcoes: opcoesCategorias() },
+      { nome: 'valor', rotulo: 'Valor de cada mês (R$)', tipo: 'dinheiro', valor: c.valor, obrigatorio: true },
+      { nome: 'repete', rotulo: 'Repete?', tipo: 'select', valor: String(c.parcelas ?? 0), opcoes: repeticoes },
+      { nome: 'vencimento', rotulo: 'Primeiro vencimento', tipo: 'date', valor: vencimento, obrigatorio: true },
+      { nome: 'categoria', rotulo: 'Categoria', tipo: 'select', valor: c.categoria || 'contas', opcoes: opcoesCategorias() },
     ],
-    aoSalvar: (v) => (nova ? Dados.adicionar('contasFixas', { ...v, pagas: [] }) : Dados.atualizar('contasFixas', c.id, v)),
+    aoSalvar: (v) => {
+      const dados = {
+        nome: v.nome,
+        valor: v.valor,
+        categoria: v.categoria,
+        dia: deISO(v.vencimento).getDate(),
+        desde: v.vencimento.slice(0, 7),
+        parcelas: Number(v.repete) || 0,
+      };
+      if (nova) Dados.adicionar('contasFixas', { ...dados, pagas: [] });
+      else Dados.atualizar('contasFixas', c.id, dados);
+    },
     aoExcluir: nova ? null : () => Dados.remover('contasFixas', c.id),
   });
 }
@@ -157,14 +293,11 @@ function formViagem(v) {
 }
 
 // Serve para metas e viagens: soma um valor ao "guardado"
-function formGuardar(item, titulo) {
+function formGuardar(lista, item, titulo) {
   abrirFormulario({
     titulo,
     campos: [{ nome: 'valor', rotulo: 'Quanto vocês guardaram agora? (R$)', tipo: 'dinheiro', obrigatorio: true }],
-    aoSalvar: ({ valor }) => {
-      item.guardado = (Number(item.guardado) || 0) + valor;
-      Dados.salvar();
-    },
+    aoSalvar: ({ valor }) => Dados.atualizar(lista, item.id, { guardado: (Number(item.guardado) || 0) + valor }),
   });
 }
 
@@ -199,12 +332,68 @@ function formCategoria(c) {
   });
 }
 
-// ---------- Ações: o que cada botão faz ----------
+// Pagar uma conta = registrar o gasto + marcar o mês dela como pago
+function registrarPagamento(id, mes, data) {
+  const conta = Dados.buscar('contasFixas', id);
+  const dia = String(Math.min(conta.dia, ultimoDiaDoMes(mes))).padStart(2, '0');
+  const parcela = Dados.parcelaDoMes(conta, mes);
+  Dados.adicionar('lancamentos', {
+    tipo: 'saida',
+    descricao: parcela ? `${conta.nome} (${parcela})` : conta.nome,
+    valor: conta.valor,
+    categoria: conta.categoria,
+    data: data || `${mes}-${dia}`,
+    contaId: conta.id,
+    contaMes: mes,
+  });
+  Dados.atualizar('contasFixas', id, { pagas: [...conta.pagas, mes] });
+  render();
+}
+
+// ============================================================
+// Ações: o que cada botão faz
 // O nome aqui é o mesmo do data-acao="..." no HTML.
+// ============================================================
 const Acoes = {
   irPara(tela) {
     if (location.hash.slice(1) === tela) render();
     else location.hash = tela; // o evento "hashchange" lá embaixo desenha a tela
+  },
+
+  // Login e casa
+  alternarLogin() {
+    UI.modoLogin = UI.modoLogin === 'criar' ? 'entrar' : 'criar';
+    render();
+  },
+  async sair() {
+    if (!confirm('Sair da sua conta neste aparelho?')) return;
+    await Dados.sair(); // o "onAuthStateChange" mostra a tela de login
+  },
+  tentarDeNovo() {
+    UI.fase = 'carregando';
+    render();
+    db.auth.getSession().then(({ data }) => iniciar(data.session));
+  },
+  async enviarConvite() {
+    const link = location.origin + location.pathname;
+    const texto = `Entra no nosso Painel da Casa: ${link}\nCrie sua conta e use o código de convite: ${Dados.casa.codigo_convite}`;
+    if (navigator.share) {
+      try { await navigator.share({ title: 'Painel da Casa', text: texto }); } catch { /* cancelou */ }
+    } else {
+      await navigator.clipboard.writeText(texto);
+      avisar('Convite copiado! Cole no WhatsApp ou onde quiser.');
+    }
+  },
+  async levarDadosAntigos() {
+    if (!confirm('Enviar os dados antigos deste aparelho para a casa na nuvem?')) return;
+    try {
+      await Dados.levarDadosAntigos();
+      await Dados.carregar();
+      render();
+      avisar('Dados enviados para a nuvem.');
+    } catch (erro) {
+      avisar(traduzirErro(erro));
+    }
   },
 
   // Finanças
@@ -216,55 +405,48 @@ const Acoes = {
   proximoMes() { UI.mes = somarMeses(UI.mes, 1); render(); },
   mesAtual() { UI.mes = chaveMes(hoje()); render(); },
 
-  // Contas fixas
-  novaConta() { formConta({ dia: 10, categoria: 'contas' }); },
+  // Contas a pagar
+  novaConta() { formConta({}); },
   editarConta(id) { formConta(Dados.buscar('contasFixas', id)); },
-  pagarConta(id, mes) {
-    const conta = Dados.buscar('contasFixas', id);
-    const dia = String(Math.min(conta.dia, ultimoDiaDoMes(mes))).padStart(2, '0');
-    const data = mes === chaveMes(hoje()) ? paraISO(hoje()) : `${mes}-${dia}`;
-    // Pagar uma conta = registrar o gasto + marcar o mês como pago
-    Dados.adicionar('lancamentos', {
-      tipo: 'saida', descricao: conta.nome, valor: conta.valor, categoria: conta.categoria, data, contaId: conta.id,
-    });
-    conta.pagas.push(mes);
-    Dados.salvar();
-    render();
-  },
+  // Marcar paga no mês: no mês atual usa a data de hoje; em outro mês, o dia do vencimento
+  pagarConta(id, mes) { registrarPagamento(id, mes, mes === chaveMes(hoje()) ? paraISO(hoje()) : null); },
+  // Conta atrasada de um mês que passou: o dinheiro sai hoje
+  pagarAtrasada(id, mes) { registrarPagamento(id, mes, paraISO(hoje())); },
   desfazerPagamento(id, mes) {
     const conta = Dados.buscar('contasFixas', id);
-    conta.pagas = conta.pagas.filter((m) => m !== mes);
-    Dados.estado.lancamentos = Dados.estado.lancamentos.filter((l) => !(l.contaId === id && l.data.startsWith(mes)));
-    Dados.salvar();
+    Dados.estado.lancamentos
+      .filter((l) => l.contaId === id && (l.contaMes || l.data.slice(0, 7)) === mes)
+      .forEach((l) => Dados.remover('lancamentos', l.id));
+    Dados.atualizar('contasFixas', id, { pagas: conta.pagas.filter((m) => m !== mes) });
     render();
   },
 
   // Metas
   novaMeta() { formMeta({}); },
   editarMeta(id) { formMeta(Dados.buscar('metas', id)); },
-  guardarMeta(id) { const m = Dados.buscar('metas', id); formGuardar(m, `Guardar para: ${m.nome}`); },
+  guardarMeta(id) { const m = Dados.buscar('metas', id); formGuardar('metas', m, `Guardar para: ${m.nome}`); },
 
   // Viagens
   novaViagem() { formViagem({}); },
   editarViagem(id) { formViagem(Dados.buscar('viagens', id)); },
-  guardarViagem(id) { const v = Dados.buscar('viagens', id); formGuardar(v, `Guardar para: ${v.destino}`); },
+  guardarViagem(id) { const v = Dados.buscar('viagens', id); formGuardar('viagens', v, `Guardar para: ${v.destino}`); },
   novoItem(id) {
     const viagem = Dados.buscar('viagens', id);
     abrirFormulario({
       titulo: 'Novo item do checklist',
       campos: [{ nome: 'texto', rotulo: 'O que fazer ou levar', obrigatorio: true, dica: 'Comprar protetor solar' }],
-      aoSalvar: ({ texto }) => { viagem.checklist.push({ texto, feito: false }); Dados.salvar(); },
+      aoSalvar: ({ texto }) => Dados.atualizar('viagens', id, { checklist: [...viagem.checklist, { texto, feito: false }] }),
     });
   },
   alternarItem(id, indice) {
-    const item = Dados.buscar('viagens', id).checklist[indice];
-    item.feito = !item.feito;
-    Dados.salvar();
+    const viagem = Dados.buscar('viagens', id);
+    const checklist = viagem.checklist.map((item, i) => (i === Number(indice) ? { ...item, feito: !item.feito } : item));
+    Dados.atualizar('viagens', id, { checklist });
     render();
   },
   removerItem(id, indice) {
-    Dados.buscar('viagens', id).checklist.splice(indice, 1);
-    Dados.salvar();
+    const viagem = Dados.buscar('viagens', id);
+    Dados.atualizar('viagens', id, { checklist: viagem.checklist.filter((_, i) => i !== Number(indice)) });
     render();
   },
 
@@ -294,28 +476,21 @@ const Acoes = {
       const arquivo = seletor.files[0];
       if (!arquivo) return;
       try {
-        Dados.importar(await arquivo.text());
+        await Dados.importar(await arquivo.text());
         render();
-        alert('Backup restaurado.');
+        avisar('Backup restaurado.');
       } catch {
-        alert('Esse arquivo não parece um backup do Painel da Casa.');
+        avisar('Esse arquivo não parece um backup do Painel da Casa.');
       }
     };
     seletor.click();
   },
-  carregarExemplo() {
-    if (!confirm('Isso substitui seus dados atuais por dados de exemplo. Continuar?')) return;
-    Dados.carregarExemplo();
-    Acoes.irPara('inicio');
-  },
-  apagarTudo() {
-    if (!confirm('Apagar TODOS os dados deste navegador? Baixe um backup antes, se quiser.')) return;
-    Dados.apagarTudo();
-    render();
-  },
 };
 
-// ---------- Ligando tudo ----------
+// ============================================================
+// Ligando tudo
+// ============================================================
+
 // Um único "ouvinte" de cliques para o app inteiro: ele procura o
 // elemento com data-acao mais próximo de onde você clicou.
 document.addEventListener('click', (evento) => {
@@ -325,18 +500,55 @@ document.addEventListener('click', (evento) => {
   if (acao) acao(alvo.dataset.id, alvo.dataset.valor);
 });
 
+// Formulários de login/casa (data-form="nomeDoFormulario")
+document.addEventListener('submit', async (evento) => {
+  const form = evento.target.closest('form[data-form]');
+  if (!form) return;
+  evento.preventDefault();
+  const erro = form.querySelector('.erro');
+  const ok = form.querySelector('.ok');
+  const enviar = form.querySelector('button[type=submit]');
+  erro.textContent = '';
+  if (ok) ok.textContent = '';
+  enviar.disabled = true;
+  try {
+    const mensagem = await Formularios[form.dataset.form](Object.fromEntries(new FormData(form)));
+    if (mensagem && ok) ok.textContent = mensagem;
+  } catch (falha) {
+    erro.textContent = traduzirErro(falha);
+  } finally {
+    enviar.disabled = false;
+  }
+});
+
 // A tela atual fica no endereço (#financas, #metas…), assim o
 // botão "voltar" funciona e recarregar a página não perde a tela.
 window.addEventListener('hashchange', () => {
   const tela = location.hash.slice(1);
   UI.tela = TELAS.includes(tela) ? tela : 'inicio';
-  render();
+  if (UI.fase === 'app') render();
   window.scrollTo(0, 0);
 });
 
-// Se o notebook ficou ligado de um dia para o outro, atualiza ao voltar.
+// Mudança vinda de outro aparelho: redesenha (ou espera a janela fechar)
+Dados.aoMudar = () => {
+  if (UI.fase !== 'app') return;
+  if (document.getElementById('modal').open) UI.redesenharDepois = true;
+  else render();
+};
+Dados.aoErro = avisar;
+document.getElementById('modal').addEventListener('close', () => {
+  if (UI.redesenharDepois) {
+    UI.redesenharDepois = false;
+    render();
+  }
+});
+
+// Ao voltar para o app (celular desbloqueado, aba de novo em foco),
+// busca tudo da nuvem: assim nada fica para trás.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && !document.getElementById('modal').open) render();
+  if (document.hidden || UI.fase !== 'app' || !Dados.casa) return;
+  Dados.carregar().then(() => Dados.aoMudar()).catch(() => {});
 });
 
 // Liga o "service worker" (sw.js): deixa o app instalável e abrindo sem internet.
@@ -345,7 +557,18 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js');
 }
 
-Dados.carregar();
 const telaInicial = location.hash.slice(1);
 if (TELAS.includes(telaInicial)) UI.tela = telaInicial;
 render();
+
+if (!db) {
+  // A biblioteca do Supabase não carregou (sem internet na primeira vez)
+  UI.fase = 'semConexao';
+  render();
+} else {
+  // O Supabase avisa sempre que o login muda — inclusive ao abrir o app.
+  // (setTimeout: a documentação pede para não chamar o Supabase dentro deste aviso)
+  db.auth.onAuthStateChange((_evento, sessao) => {
+    setTimeout(() => iniciar(sessao), 0);
+  });
+}

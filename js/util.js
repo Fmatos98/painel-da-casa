@@ -72,6 +72,20 @@ function somarMeses(chave, n) {
   return chaveMes(new Date(ano, mes - 1 + n, 1));
 }
 
+// Quantos meses de "2026-10" até "2027-01"? (= 3)
+function mesesEntre(de, ate) {
+  const [a1, m1] = de.split('-').map(Number);
+  const [a2, m2] = ate.split('-').map(Number);
+  return (a2 - a1) * 12 + (m2 - m1);
+}
+
+// "2026-12" -> "dez/26"
+function nomeMesCurto(chave) {
+  const [ano, mes] = chave.split('-').map(Number);
+  const nome = new Date(ano, mes - 1, 1).toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '');
+  return `${nome}/${String(ano).slice(2)}`;
+}
+
 function ultimoDiaDoMes(chave) {
   const [ano, mes] = chave.split('-').map(Number);
   return new Date(ano, mes, 0).getDate();

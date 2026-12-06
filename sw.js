@@ -5,19 +5,23 @@
 //
 // Estratégia "rede primeiro": tenta buscar a versão mais nova;
 // se estiver sem internet, usa a cópia guardada.
+// Os DADOS não passam por aqui: eles vão direto para o Supabase.
 // ============================================================
 
-const CACHE = 'painel-casa-v1';
+const CACHE = 'painel-casa-v2';
+const BIBLIOTECA_SUPABASE = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js';
 const ARQUIVOS = [
   './',
   './index.html',
   './css/style.css',
+  './js/config.js',
   './js/util.js',
   './js/dados.js',
   './js/telas.js',
   './js/app.js',
   './manifest.json',
   './icones/icone-192.png',
+  BIBLIOTECA_SUPABASE,
 ];
 
 self.addEventListener('install', (evento) => {
@@ -33,7 +37,9 @@ self.addEventListener('activate', (evento) => {
 });
 
 self.addEventListener('fetch', (evento) => {
-  if (evento.request.method !== 'GET' || !evento.request.url.startsWith(self.location.origin)) return;
+  const url = evento.request.url;
+  const ehDoApp = url.startsWith(self.location.origin) || url === BIBLIOTECA_SUPABASE;
+  if (evento.request.method !== 'GET' || !ehDoApp) return;
   evento.respondWith(
     fetch(evento.request)
       .then((resposta) => {

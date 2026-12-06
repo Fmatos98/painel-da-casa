@@ -67,17 +67,25 @@ function linhaOrcamento(g) {
   </div>`;
 }
 
-function linhaConta(c, mes) {
+// Uma conta a pagar. "atrasada" = é de um mês que já passou e ninguém pagou.
+function linhaConta(c, mes, atrasada = false) {
   const paga = Dados.contaPaga(c, mes);
   const dia = Math.min(c.dia, ultimoDiaDoMes(mes));
-  const atrasada = !paga && mes === chaveMes(hoje()) && dia < hoje().getDate();
-  const etiqueta = atrasada ? ' <span class="pilula vermelho">Atrasada</span>' : '';
-  const acao = paga
-    ? `<button class="btn pequeno pago" data-acao="desfazerPagamento" data-id="${c.id}" data-valor="${mes}" title="Clique para desfazer">Paga ✓</button>`
-    : botao('Marcar paga', 'pagarConta', c.id, 'pequeno', mes);
+  const parcela = Dados.parcelaDoMes(c, mes);
+  const vencida = !paga && mes === chaveMes(hoje()) && dia < hoje().getDate();
+  let etiqueta = '';
+  if (atrasada) etiqueta = ` <span class="pilula vermelho">Atrasada · ${nomeMesCurto(mes)}</span>`;
+  else if (vencida) etiqueta = ' <span class="pilula vermelho">Vencida</span>';
+
+  let acao;
+  if (paga) acao = `<button class="btn pequeno pago" data-acao="desfazerPagamento" data-id="${c.id}" data-valor="${mes}" title="Clique para desfazer">Paga ✓</button>`;
+  else if (atrasada) acao = botao('Pagar agora', 'pagarAtrasada', c.id, 'pequeno', mes);
+  else acao = botao('Marcar paga', 'pagarConta', c.id, 'pequeno', mes);
+
   return `<div class="linha-item">
     <div class="linha-info clicavel" data-acao="editarConta" data-id="${c.id}">
-      <strong>${esc(c.nome)}${etiqueta}</strong><span>Vence dia ${dia} · ${dinheiro(c.valor)}</span>
+      <strong>${esc(c.nome)}${etiqueta}</strong>
+      <span>${parcela ? `Parcela ${parcela} · ` : ''}Vence dia ${dia} · ${dinheiro(c.valor)}</span>
     </div>
     ${acao}
   </div>`;
@@ -187,6 +195,10 @@ const Telas = {
 
     const categorias = Dados.gastoPorCategoria(mes).slice(0, 6);
     const temContas = Dados.estado.contasFixas.length > 0;
+    const contasAPagar = [
+      ...r.atrasadas.map((a) => linhaConta(a.conta, a.mes, true)),
+      ...r.contasPendentes.map((c) => linhaConta(c, mes)),
+    ].join('');
     const metas = Dados.estado.metas.slice(0, 3);
     const viagem = Dados.estado.viagens
       .filter((v) => diasAte(v.data) >= 0)
@@ -198,8 +210,8 @@ const Telas = {
       <div class="metricas">
         ${metrica('Entradas do mês', dinheiro(r.entradas))}
         ${metrica('Gasto até agora', dinheiro(r.gastos))}
-        ${metrica('Contas fixas a pagar', dinheiro(r.aPagar))}
-        ${metrica('Pode gastar por dia', dinheiro(porDia), 'Entradas − gastos − contas fixas que faltam, dividido pelos dias que restam no mês')}
+        ${metrica('Contas a pagar', dinheiro(r.aPagar + r.atrasado), 'Contas do mês que faltam + contas atrasadas de meses anteriores')}
+        ${metrica('Pode gastar por dia', dinheiro(porDia), 'Entradas − gastos − contas que faltam pagar (do mês e atrasadas), dividido pelos dias que restam no mês')}
       </div>
 
       <div class="grade">
@@ -214,10 +226,9 @@ const Telas = {
         </section>
 
         <section class="cartao">
-          <div class="cartao-topo"><h2>Contas fixas do mês</h2>${botao('Ver todas', 'irPara', 'financas', 'pequeno fantasma')}</div>
-          ${!temContas ? vazio('Cadastre aluguel, internet, luz… em Finanças.')
-            : r.contasPendentes.length ? r.contasPendentes.map((c) => linhaConta(c, mes)).join('')
-            : vazio('Todas as contas do mês estão pagas.')}
+          <div class="cartao-topo"><h2>Contas a pagar</h2>${botao('Ver todas', 'irPara', 'financas', 'pequeno fantasma')}</div>
+          ${!temContas ? vazio('Cadastre aluguel, internet, parcelas… em Finanças.')
+            : contasAPagar || vazio('Tudo pago por aqui!')}
         </section>
 
         <section class="cartao">
@@ -245,7 +256,10 @@ const Telas = {
     const mes = UI.mes;
     const r = Dados.resumoDoMes(mes);
     const ehAtual = mes === chaveMes(hoje());
-    const contas = [...Dados.estado.contasFixas].sort((a, b) => a.dia - b.dia);
+    const contas = [
+      ...r.atrasadas.map((a) => linhaConta(a.conta, a.mes, true)),
+      ...r.contasDoMes.map((c) => linhaConta(c, mes)),
+    ].join('');
     const categorias = Dados.gastoPorCategoria(mes);
 
     const navegador = `<div class="navegador">
@@ -267,13 +281,13 @@ const Telas = {
         ${metrica('Entradas', dinheiro(r.entradas))}
         ${metrica('Gastos', dinheiro(r.gastos))}
         ${metrica('Saldo', `<span class="${r.saldo < 0 ? 'texto-vermelho' : ''}">${dinheiro(r.saldo)}</span>`)}
-        ${metrica('Contas fixas pendentes', dinheiro(r.aPagar))}
+        ${metrica('Contas pendentes', dinheiro(r.aPagar + r.atrasado), 'Contas do mês que faltam + atrasadas de meses anteriores')}
       </div>
 
       <div class="grade">
         <section class="cartao">
-          <div class="cartao-topo"><h2>Contas fixas</h2>${botao('+ Conta fixa', 'novaConta', '', 'pequeno')}</div>
-          ${contas.length ? contas.map((c) => linhaConta(c, mes)).join('') : vazio('Aluguel, internet, luz, academia… cadastre uma vez e o app lembra todo mês.')}
+          <div class="cartao-topo"><h2>Contas a pagar</h2>${botao('+ Conta', 'novaConta', '', 'pequeno')}</div>
+          ${contas || vazio('Aluguel, internet, parcelas do cartão, um boleto… cadastre uma vez e o app lembra nos meses certos.')}
         </section>
 
         <section class="cartao">
@@ -332,34 +346,108 @@ const Telas = {
       <div class="semana-grade">${dias.map((d) => colunaDia(d, hojeISO)).join('')}</div>`;
   },
 
-  // ---------- Ajustes: categorias, backup e exemplo ----------
+  // ---------- Ajustes: casa, convite, categorias e backup ----------
   ajustes() {
-    const categorias = Dados.estado.categorias.map((c) => `
+    const categorias = [...Dados.estado.categorias].sort((a, b) => a.nome.localeCompare(b.nome)).map((c) => `
       <div class="linha-item clicavel" data-acao="editarCategoria" data-id="${c.id}">
         <span>${esc(c.nome)}</span>
         <span class="texto-suave">${c.limite ? dinheiro(c.limite) + ' / mês' : 'sem limite'}</span>
       </div>`).join('');
+    const pessoas = Dados.totalMembros === 1 ? 'Só você está nesta casa por enquanto.' : `${Dados.totalMembros} pessoas nesta casa.`;
+    const antigos = Dados.dadosAntigos();
 
     return `
-      ${cabecalho('Ajustes', 'Categorias, orçamento e backup')}
+      ${cabecalho('Ajustes', 'Casa, categorias e backup')}
       <div class="grade">
+        <section class="cartao">
+          <h2>${esc(Dados.casa.nome)}</h2>
+          <p class="texto-suave pequeno">${pessoas}</p>
+          <p class="pequeno">Código de convite</p>
+          <div class="codigo-convite">${esc(Dados.casa.codigo_convite)}</div>
+          <p class="texto-suave pequeno">Para a outra pessoa entrar: ela abre o app, toca em <strong>Criar uma conta</strong> e, depois, em <strong>Recebeu um convite?</strong> digita esse código.</p>
+          <div class="botoes">${botao('Enviar convite', 'enviarConvite', '', 'primario')}${botao('Sair da conta', 'sair', '', 'perigo')}</div>
+          <p class="texto-suave pequeno">Conectado como ${esc(Dados.usuario.email)}</p>
+        </section>
+
         <section class="cartao">
           <div class="cartao-topo"><h2>Categorias e orçamento</h2>${botao('+ Categoria', 'novaCategoria', '', 'pequeno')}</div>
           <p class="texto-suave pequeno">Clique numa categoria para definir quanto pode gastar nela por mês.</p>
           ${categorias}
         </section>
 
-        <section class="cartao">
-          <h2>Backup</h2>
-          <p class="texto-suave pequeno">Por enquanto os dados ficam salvos só neste navegador. Baixe um backup de vez em quando.</p>
-          <div class="botoes">${botao('Baixar backup', 'baixarBackup')}${botao('Restaurar backup', 'restaurarBackup')}</div>
-        </section>
+        ${antigos ? `<section class="cartao">
+          <h2>Dados antigos deste aparelho</h2>
+          <p class="texto-suave pequeno">Este aparelho tem dados da versão anterior do app, que ainda não estão na nuvem.</p>
+          ${botao('Enviar para a nuvem', 'levarDadosAntigos', '', 'primario')}
+        </section>` : ''}
 
         <section class="cartao">
-          <h2>Dados de exemplo</h2>
-          <p class="texto-suave pequeno">Preenche o app com dados fictícios para ver como fica. Substitui o que já existe.</p>
-          <div class="botoes">${botao('Carregar exemplo', 'carregarExemplo')}${botao('Apagar tudo', 'apagarTudo', '', 'perigo')}</div>
+          <h2>Backup</h2>
+          <p class="texto-suave pequeno">Os dados ficam na nuvem, mas um backup extra nunca é demais. Restaurar junta o arquivo com o que já existe.</p>
+          <div class="botoes">${botao('Baixar backup', 'baixarBackup')}${botao('Restaurar backup', 'restaurarBackup')}</div>
         </section>
       </div>`;
+  },
+
+  // ============================================================
+  // Telas de antes de entrar no app
+  // ============================================================
+  carregando() {
+    return '<div class="tela-login"><p class="texto-suave">Carregando…</p></div>';
+  },
+
+  semConexao() {
+    return `<div class="tela-login"><div class="cartao login-cartao">
+      <h1>Sem conexão</h1>
+      <p class="texto-suave">Não consegui falar com a nuvem. Confira a internet e tente de novo.</p>
+      ${botao('Tentar de novo', 'tentarDeNovo', '', 'primario largo')}
+    </div></div>`;
+  },
+
+  login() {
+    const criando = UI.modoLogin === 'criar';
+    return `<div class="tela-login"><div class="cartao login-cartao">
+      <img src="icones/icone-192.png" alt="" class="login-icone">
+      <h1>Painel da Casa</h1>
+      <p class="sub">${criando ? 'Crie sua conta' : 'Entre na sua conta'}</p>
+      <form data-form="${criando ? 'criarConta' : 'entrar'}" class="form-login">
+        <label class="campo"><span>E-mail</span>
+          <input type="email" name="email" required autocomplete="email" inputmode="email"></label>
+        <label class="campo"><span>Senha${criando ? ' (mínimo 8 caracteres)' : ''}</span>
+          <input type="password" name="senha" required autocomplete="${criando ? 'new-password' : 'current-password'}"></label>
+        ${criando ? `<label class="campo"><span>Repita a senha</span>
+          <input type="password" name="senha2" required autocomplete="new-password"></label>` : ''}
+        <p class="erro"></p><p class="ok"></p>
+        <button type="submit" class="btn primario largo">${criando ? 'Criar conta' : 'Entrar'}</button>
+      </form>
+      ${botao(criando ? 'Já tenho conta' : 'Criar uma conta', 'alternarLogin', '', 'fantasma largo')}
+    </div></div>`;
+  },
+
+  casa() {
+    return `<div class="tela-login"><div class="cartao login-cartao">
+      <h1>Quase lá!</h1>
+      <p class="sub">Conectado como ${esc(Dados.usuario.email)}</p>
+
+      <form data-form="criarCasa" class="form-login">
+        <h2>Primeira pessoa da casa?</h2>
+        <p class="texto-suave pequeno">Crie a casa. Depois você convida a outra pessoa com um código.</p>
+        <label class="campo"><span>Nome da casa</span><input name="nome" value="Nossa casa" required></label>
+        <p class="erro"></p>
+        <button type="submit" class="btn primario largo">Criar a casa</button>
+      </form>
+
+      <div class="divisor">ou</div>
+
+      <form data-form="entrarNaCasa" class="form-login">
+        <h2>Recebeu um convite?</h2>
+        <label class="campo"><span>Código de convite</span>
+          <input name="codigo" required maxlength="6" autocapitalize="characters" autocomplete="off" placeholder="AB12CD"></label>
+        <p class="erro"></p>
+        <button type="submit" class="btn largo">Entrar na casa</button>
+      </form>
+
+      ${botao('Sair', 'sair', '', 'fantasma largo')}
+    </div></div>`;
   },
 };
