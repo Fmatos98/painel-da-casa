@@ -1,4 +1,4 @@
-# Painel da Casa
+# House Malavazi
 
 App pessoal de finanças, metas, viagens e agenda da semana.
 Feito com HTML, CSS e JavaScript puro, sem nada para instalar.

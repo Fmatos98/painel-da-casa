@@ -104,10 +104,10 @@ const Formularios = {
     // quem continua daqui é o "onAuthStateChange", lá embaixo
   },
 
-  async criarConta({ email, senha, senha2 }) {
+  async criarConta({ nome, email, senha, senha2 }) {
     if (senha.length < 8) throw new Error('A senha precisa ter pelo menos 8 caracteres.');
     if (senha !== senha2) throw new Error('As duas senhas não são iguais.');
-    const { precisaConfirmar } = await Dados.criarConta(email.trim(), senha);
+    const { precisaConfirmar } = await Dados.criarConta(email.trim(), senha, nome.trim());
     if (precisaConfirmar) {
       return 'Conta criada! Enviamos um e-mail de confirmação: abra e toque no link. Depois é só entrar aqui.';
     }
@@ -376,9 +376,9 @@ const Acoes = {
   },
   async enviarConvite() {
     const link = location.origin + location.pathname;
-    const texto = `Entra no nosso Painel da Casa: ${link}\nCrie sua conta e use o código de convite: ${Dados.casa.codigo_convite}`;
+    const texto = `Entra no House Malavazi, o app da nossa casa: ${link}\nCrie sua conta e use o código de convite: ${Dados.casa.codigo_convite}`;
     if (navigator.share) {
-      try { await navigator.share({ title: 'Painel da Casa', text: texto }); } catch { /* cancelou */ }
+      try { await navigator.share({ title: 'House Malavazi', text: texto }); } catch { /* cancelou */ }
     } else {
       await navigator.clipboard.writeText(texto);
       avisar('Convite copiado! Cole no WhatsApp ou onde quiser.');
@@ -458,13 +458,24 @@ const Acoes = {
   semanaAtual() { UI.semana = 0; render(); },
 
   // Ajustes
+  mudarNome() {
+    abrirFormulario({
+      titulo: 'Seu nome',
+      campos: [{ nome: 'nome', rotulo: 'Como o app deve te chamar', valor: Dados.nomeUsuario(), obrigatorio: true, dica: 'Fabricio' }],
+      aoSalvar: ({ nome }) => {
+        Dados.mudarNome(nome)
+          .then(() => { render(); avisar('Nome atualizado.'); })
+          .catch((erro) => avisar(traduzirErro(erro)));
+      },
+    });
+  },
   novaCategoria() { formCategoria({}); },
   editarCategoria(id) { formCategoria(Dados.buscar('categorias', id)); },
   baixarBackup() {
     const arquivo = new Blob([Dados.exportar()], { type: 'application/json' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(arquivo);
-    link.download = `painel-da-casa-backup-${paraISO(hoje())}.json`;
+    link.download = `house-malavazi-backup-${paraISO(hoje())}.json`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   },
@@ -480,7 +491,7 @@ const Acoes = {
         render();
         avisar('Backup restaurado.');
       } catch {
-        avisar('Esse arquivo não parece um backup do Painel da Casa.');
+        avisar('Esse arquivo não parece um backup do House Malavazi.');
       }
     };
     seletor.click();

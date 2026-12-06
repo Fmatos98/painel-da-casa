@@ -171,8 +171,11 @@ const Telas = {
     const r = Dados.resumoDoMes(mes);
     const diasRestantes = ultimoDiaDoMes(mes) - h.getDate() + 1;
     const porDia = Math.max(0, r.livre / diasRestantes);
+    // Bom dia (5h–11h), Boa tarde (12h–17h), Boa noite (18h–4h) + o nome de quem entrou
     const hora = new Date().getHours();
-    const saudacao = hora < 12 ? 'Bom dia' : hora < 18 ? 'Boa tarde' : 'Boa noite';
+    const periodo = hora >= 5 && hora < 12 ? 'Bom dia' : hora >= 12 && hora < 18 ? 'Boa tarde' : 'Boa noite';
+    const nome = Dados.nomeUsuario();
+    const saudacao = nome ? `${periodo}, ${esc(nome)}` : periodo;
     const dataHoje = capitalizar(h.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }));
     const status = r.livre >= 0
       ? '<span class="pilula verde">Mês no azul</span>'
@@ -366,6 +369,10 @@ const Telas = {
           <div class="codigo-convite">${esc(Dados.casa.codigo_convite)}</div>
           <p class="texto-suave pequeno">Para a outra pessoa entrar: ela abre o app, toca em <strong>Criar uma conta</strong> e, depois, em <strong>Recebeu um convite?</strong> digita esse código.</p>
           <div class="botoes">${botao('Enviar convite', 'enviarConvite', '', 'primario')}${botao('Sair da conta', 'sair', '', 'perigo')}</div>
+          <div class="linha-item clicavel" data-acao="mudarNome">
+            <span>Seu nome</span>
+            <span class="texto-suave">${esc(Dados.nomeUsuario() || 'Definir')}</span>
+          </div>
           <p class="texto-suave pequeno">Conectado como ${esc(Dados.usuario.email)}</p>
         </section>
 
@@ -408,9 +415,11 @@ const Telas = {
     const criando = UI.modoLogin === 'criar';
     return `<div class="tela-login"><div class="cartao login-cartao">
       <img src="icones/icone-192.png" alt="" class="login-icone">
-      <h1>Painel da Casa</h1>
+      <h1>House Malavazi</h1>
       <p class="sub">${criando ? 'Crie sua conta' : 'Entre na sua conta'}</p>
       <form data-form="${criando ? 'criarConta' : 'entrar'}" class="form-login">
+        ${criando ? `<label class="campo"><span>Seu nome</span>
+          <input name="nome" required autocomplete="given-name" placeholder="Fabricio"></label>` : ''}
         <label class="campo"><span>E-mail</span>
           <input type="email" name="email" required autocomplete="email" inputmode="email"></label>
         <label class="campo"><span>Senha${criando ? ' (mínimo 8 caracteres)' : ''}</span>

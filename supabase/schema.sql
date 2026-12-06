@@ -1,5 +1,5 @@
 -- ============================================================
--- schema.sql — estrutura do banco do Painel da Casa no Supabase.
+-- schema.sql — estrutura do banco do House Malavazi no Supabase.
 -- Rode uma vez no SQL Editor do Supabase.
 --
 -- Ideia: cada "casa" tem membros (vocês dois). Todo dado do app

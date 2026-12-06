@@ -71,14 +71,28 @@ const Dados = {
     if (error) throw error;
   },
 
-  async criarConta(email, senha) {
+  async criarConta(email, senha, nome) {
     const { data, error } = await db.auth.signUp({
       email,
       password: senha,
-      options: { emailRedirectTo: location.origin + location.pathname },
+      options: {
+        emailRedirectTo: location.origin + location.pathname,
+        data: { nome }, // fica guardado junto com a conta da pessoa
+      },
     });
     if (error) throw error;
     return { precisaConfirmar: !data.session };
+  },
+
+  // O nome que a pessoa escolheu no cadastro (para o "Bom dia, Fulano!")
+  nomeUsuario() {
+    return this.usuario?.user_metadata?.nome || '';
+  },
+
+  async mudarNome(nome) {
+    const { data, error } = await db.auth.updateUser({ data: { nome: nome.trim() } });
+    if (error) throw error;
+    this.usuario = data.user;
   },
 
   async sair() {
